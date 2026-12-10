@@ -2334,7 +2334,7 @@ function readRowsFromSheet_(sh) {
   if (!sh || sh.getLastRow() < 2) return [];
   var values = sh.getDataRange().getValues(), headers = values[0].map(String);
   return values.slice(1).filter(function (row) { return row.some(function (v) { return v !== ''; }); }).map(function (row) {
-    var out = {}; headers.forEach(function (h, i) { out[h] = row[i]; }); return out;
+    var out = {}; headers.forEach(function (h, i) { out[h] = sheetCellValue_(row[i], h); }); return out;
   });
 }
 function getCompetitionSheet_(competitionId, tableName) {
@@ -2580,10 +2580,11 @@ function ensureOneSheetSchema_(sheet, tableName) {
   if (!sheet) throw new Error('Thiếu sheet dữ liệu: ' + tableName);
   var headers = SCHEMAS[tableName] || [];
   if (!headers.length) return;
-  if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, headers.length).setValues([headers]); return; }
+  if (sheet.getLastRow() === 0) { sheet.getRange(1, 1, 1, headers.length).setValues([headers]); protectTextColumns_(sheet, tableName); return; }
   var existing = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0].map(String);
   var missing = headers.filter(function (h) { return existing.indexOf(h) < 0; });
   if (missing.length) sheet.getRange(1, existing.length + 1, 1, missing.length).setValues([missing]);
+  protectTextColumns_(sheet, tableName);
   sheet.setFrozenRows(1);
 }
 function updateSheetRowByKey_(sheet, key, value, patch) {
@@ -3551,7 +3552,32 @@ function getDb_() {
   var id = PropertiesService.getScriptProperties().getProperty('SPREADSHEET_ID');
   return SpreadsheetApp.openById(id);
 }
+// Google Sheets tu doi chuoi giong ngay thang/so (vd "26/3/1930", "0912...") thanh Date/so.
+// Dat dinh dang van ban cho cac cot chu de gia tri luon la chuoi, va chuan hoa Date khi doc ra
+// (google.script.run tra ve null neu ket qua chua doi tuong Date).
+var TEXT_COLUMNS_BY_TABLE_ = {
+  Questions: ['question_text', 'option_a', 'option_b', 'option_c', 'option_d', 'explanation', 'source'],
+  Participants: ['dob', 'phone', 'username']
+};
+function protectTextColumns_(sh, tableName) {
+  var cols = TEXT_COLUMNS_BY_TABLE_[tableName];
+  if (!sh || !cols) return;
+  var headers = sh.getRange(1, 1, 1, Math.max(1, sh.getLastColumn())).getValues()[0].map(String);
+  cols.forEach(function (h) {
+    var i = headers.indexOf(h);
+    if (i >= 0) sh.getRange(1, i + 1, sh.getMaxRows(), 1).setNumberFormat('@');
+  });
+}
+function sheetCellValue_(v, header) {
+  if (v instanceof Date) {
+    if (isNaN(v.getTime())) return '';
+    if (header === 'dob') return Utilities.formatDate(v, APP.TZ, 'yyyy-MM-dd');
+    return Utilities.formatDate(v, APP.TZ, "yyyy-MM-dd'T'HH:mm:ssXXX");
+  }
+  return v;
+}
 function ensureSchema_(ss) {
+  if (ss.getSpreadsheetTimeZone() !== APP.TZ) ss.setSpreadsheetTimeZone(APP.TZ);
   Object.keys(SCHEMAS).forEach(function (name) {
     var sh = ss.getSheetByName(name) || ss.insertSheet(name);
     var headers = SCHEMAS[name];
@@ -3564,6 +3590,7 @@ function ensureSchema_(ss) {
       if (missing.length) sh.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
       headers = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String);
     }
+    protectTextColumns_(sh, name);
     sh.setFrozenRows(1);
     sh.getRange(1, 1, 1, headers.length).setFontWeight('bold').setBackground('#123A70').setFontColor('#FFFFFF');
     sh.autoResizeColumns(1, Math.min(headers.length, 12));
@@ -3852,7 +3879,7 @@ function seedDefaultSettings_(ss) {
 function readRowsFromSheet_(sh) {
   var values = sh.getDataRange().getValues();
   if (values.length < 2) return [];
-  return values.slice(1).filter(function (r) { return r.some(function (v) { return v !== ''; }); }).map(function (r) { var o = {}; values[0].forEach(function (h, i) { o[h] = r[i]; }); return o; });
+  return values.slice(1).filter(function (r) { return r.some(function (v) { return v !== ''; }); }).map(function (r) { var o = {}; values[0].forEach(function (h, i) { o[h] = sheetCellValue_(r[i], String(h)); }); return o; });
 }
 
 function seedQuestions_(ss) {
@@ -4826,7 +4853,7 @@ function getSheet_(name) {
   if (!sh) throw new Error('Thieu bang du lieu: ' + name);
   return sh;
 }
-function readRows_(name) { var sh = getSheet_(name), values = sh.getDataRange().getValues(); if (values.length < 2) return []; var headers = values[0]; return values.slice(1).filter(function (r) { return r.some(function (v) { return v !== ''; }); }).map(function (r) { var o = {}; headers.forEach(function (h, i) { o[h] = r[i]; }); return o; }); }
+function readRows_(name) { var sh = getSheet_(name), values = sh.getDataRange().getValues(); if (values.length < 2) return []; var headers = values[0]; return values.slice(1).filter(function (r) { return r.some(function (v) { return v !== ''; }); }).map(function (r) { var o = {}; headers.forEach(function (h, i) { o[h] = sheetCellValue_(r[i], h); }); return o; }); }
 function appendObject_(name, obj) { var sh = getSheet_(name); var width = sh.getLastColumn(); var headers = sh.getRange(1, 1, 1, width).getValues()[0].map(String); sh.appendRow(headers.map(function (h) { return obj[h] === undefined ? '' : obj[h]; })); }
 function findById_(name, key, value) { var rows = readRows_(name); for (var i = 0; i < rows.length; i++) if (String(rows[i][key]) === String(value)) return rows[i]; return null; }
 function updateById_(name, key, value, patch) { var sh = getSheet_(name), data = sh.getDataRange().getValues(), headers = data[0], keyIndex = headers.indexOf(key); if (keyIndex < 0) throw new Error('Khong tim thay khoa du lieu.'); for (var r = 1; r < data.length; r++) { if (String(data[r][keyIndex]) === String(value)) { Object.keys(patch).forEach(function (k) { var idx = headers.indexOf(k); if (idx >= 0) data[r][idx] = patch[k]; }); sh.getRange(r + 1, 1, 1, headers.length).setValues([data[r]]); return true; } } throw new Error('Khong tim thay ban ghi de cap nhat.'); }
